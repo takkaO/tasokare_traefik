@@ -1,0 +1,48 @@
+## traefik.yml
+
+# Docker configuration backend
+providers:
+  docker:
+    exposedByDefault: false
+    network: traefik-web
+  # file:
+  #   filename: /etc/traefik/external.yml
+
+entryPoints:
+  web:
+    address: ":80"
+  websecure:
+    address: ":443"
+  metrics:
+    address: ":8082"
+
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      ## email / caServer は環境変数 TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_* で注入
+      storage: /letsencrypt/acme.json
+      #preferredChain: 'ISRG Root X1'
+      certificatesDuration: 2160 ## hours, 更新間隔はこの値に基づいて自動計算される
+      tlsChallenge: {}
+      #httpChallenge:
+      #  entryPoint: web
+
+# API and dashboard configuration
+api:
+  insecure: false
+  dashboard: true
+
+log:
+  filePath: "/logs/traefik.log"
+  format: json
+  level: INFO
+  #level: DEBUG
+
+accessLog:
+  filePath: "/logs/access.log"
+  format: json
+
+metrics:
+  prometheus:
+    entryPoint: metrics
+    addRoutersLabels: true

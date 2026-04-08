@@ -1,0 +1,70 @@
+networks:
+  traefik-web:
+    name: traefik-web
+
+services:
+  traefik-auth-init:
+    image: httpd:alpine
+    volumes:
+      - ./traefik:/traefik
+    environment:
+      - DASHBOARD_USER=${DASHBOARD_USER}
+      - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD}
+    command: sh -c 'htpasswd -nb "$$DASHBOARD_USER" "$$DASHBOARD_PASSWORD" > /traefik/users.list'
+
+  reverse-proxy:
+    depends_on:
+      traefik-auth-init:
+        condition: service_completed_successfully
+    image: traefik:v3.6.13
+    ports:
+      - "80:80"
+      - "443:443"
+      #- "8082:8082" # Prometheus メトリクス
+      # The Web UI (enabled by --api.insecure=true)
+      #- "8888:8080"
+    restart: always
+    environment:
+      - TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_EMAIL=${ACME_EMAIL}
+      - TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_CASERVER=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
+    networks:
+      - traefik-web
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      # So that Traefik can listen to the Docker events
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      #- ./traefik/external.yml:/etc/traefik/external.yml:ro
+      - ./traefik/users.list:/etc/traefik/users.list:ro
+      - ./letsencrypt:/letsencrypt
+      - /var/log/traefik:/logs
+    labels:
+      - traefik.enable=true
+      ## Dashboard を利用するためには api の宣言も必要らしい
+      - traefik.http.routers.api.rule=Host(`${HOST_NAME}`) && PathPrefix(`/api`)
+      - traefik.http.routers.api.service=api@internal
+      - traefik.http.routers.api.entrypoints=websecure
+      - traefik.http.routers.api.tls.certresolver=letsencrypt ## 使用するリゾルバを宣言
+      - traefik.http.routers.api.middlewares=dashboard_auth
+      ## Dashboard のルールを宣言
+      - traefik.http.routers.dashboard.rule=Host(`${HOST_NAME}`) && PathPrefix(`/dashboard`)
+      - traefik.http.routers.dashboard.entrypoints=websecure
+      - traefik.http.routers.dashboard.tls.certresolver=letsencrypt ## 使用するリゾルバを宣言
+      - traefik.http.routers.dashboard.service=dashboard@internal
+      ## 使用するミドルウェア名を宣言
+      - traefik.http.routers.dashboard.middlewares=dashboard_auth,dashboard_redirect,dashboard-stripprefix
+      ## BASIC 認証用
+      #- traefik.http.middlewares.dashboard_auth.basicauth.removeheader=true
+      - traefik.http.middlewares.dashboard_auth.basicauth.usersfile=/etc/traefik/users.list ## 認証ファイルを指定
+      ## 最後にスラッシュをつけるための置換処理を定義
+      - traefik.http.middlewares.dashboard_redirect.redirectregex.regex=^(https?)://([^/]+)/dashboard$$
+      - traefik.http.middlewares.dashboard_redirect.redirectregex.replacement=$${1}://$${2}/dashboard/
+      ## プレフィックスの削除
+      - traefik.http.middlewares.dashboard-stripprefix.stripPrefix.prefixes=/dashboard/
+      ## 以下 https へのリダイレクト用
+      - traefik.http.routers.dashboard-http.entrypoints=web
+      - traefik.http.routers.dashboard-http.rule=Host(`${HOST_NAME}`) && PathPrefix(`/dashboard`)
+      - traefik.http.routers.dashboard-http.middlewares=dashboard-https
+      - traefik.http.middlewares.dashboard-https.redirectscheme.scheme=https
+    container_name: traefik

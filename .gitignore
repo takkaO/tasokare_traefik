@@ -1,0 +1,4 @@
+.env
+letsencrypt/
+traefik/users.list
+/var/log/traefik/
